@@ -7,17 +7,9 @@ let token = '';
 let data = { menus: [], colors: [], logs: [] };
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({
-  '&': '&amp;',
-  '<': '&lt;',
-  '>': '&gt;',
-  '"': '&quot;',
-  "'": '&#39;'
+  '&': '&amp;', '<': '&lt;', '>': '&gt;',
+  '"': '&quot;', "'": '&#39;'
 }[c]));
-
-function showError(message) {
-  const el = $('loginError');
-  if (el) el.textContent = message;
-}
 
 async function get(action, params = {}) {
   return new Promise((resolve, reject) => {
@@ -26,7 +18,7 @@ async function get(action, params = {}) {
 
     const timer = setTimeout(() => {
       clean();
-      reject(new Error('通信がタイムアウトしました。GASの設定を確認してください。'));
+      reject(new Error('通信がタイムアウトしました'));
     }, 20000);
 
     function clean() {
@@ -42,16 +34,13 @@ async function get(action, params = {}) {
 
     script.onerror = () => {
       clean();
-      reject(new Error('GASとの通信に失敗しました。'));
+      reject(new Error('GASとの通信に失敗しました'));
     };
 
-    const query = new URLSearchParams({
-      action,
-      callback: cb,
-      ...params
+    script.src = API_URL + '?' + new URLSearchParams({
+      action, callback: cb, ...params
     });
 
-    script.src = API_URL + '?' + query.toString();
     document.body.appendChild(script);
   });
 }
@@ -65,69 +54,48 @@ async function post(body) {
     body: JSON.stringify(body)
   });
 
-  if (!response.ok) {
-    throw new Error('保存通信に失敗しました。');
-  }
-
+  if (!response.ok) throw new Error('通信に失敗しました');
   return response.json();
 }
 
 async function login() {
-  const password = $('password');
+  const password = $('password').value.trim();
 
-  if (!password || !password.value.trim()) {
-    showError('パスワードを入力してください。');
+  if (!password) {
+    $('loginError').textContent = 'パスワードを入力してください';
     return;
   }
 
-  const button = $('login');
-  if (button) {
-    button.disabled = true;
-    button.textContent = '確認中...';
-  }
-
-  showError('');
+  $('login').disabled = true;
+  $('login').textContent = '確認中...';
+  $('loginError').textContent = '';
 
   try {
-    const result = await get('adminLogin', {
-      password: password.value
-    });
+    const result = await get('adminLogin', { password });
 
-    if (!result || !result.ok) {
-      throw new Error(result?.error || 'ログインできませんでした。');
-    }
-
-    if (!result.token) {
-      throw new Error('認証トークンを取得できませんでした。');
-    }
+    if (!result.ok) throw new Error(result.error || 'ログインできません');
 
     token = result.token;
-
     $('loginPanel').hidden = true;
     $('dashboard').hidden = false;
 
     await refresh();
 
   } catch (error) {
-    showError(error.message || 'ログインに失敗しました。');
     token = '';
-    if ($('dashboard')) $('dashboard').hidden = true;
-    if ($('loginPanel')) $('loginPanel').hidden = false;
+    $('loginError').textContent = error.message;
+    $('dashboard').hidden = true;
+    $('loginPanel').hidden = false;
 
   } finally {
-    if (button) {
-      button.disabled = false;
-      button.textContent = 'ログイン';
-    }
+    $('login').disabled = false;
+    $('login').textContent = 'ログイン';
   }
 }
 
 async function refresh() {
   const result = await get('adminData', { token });
-
-  if (!result || !result.ok) {
-    throw new Error(result?.error || '管理データを取得できません。');
-  }
+  if (!result.ok) throw new Error(result.error || 'データ取得に失敗しました');
 
   data = {
     menus: result.menus || [],
@@ -141,271 +109,340 @@ async function refresh() {
 }
 
 function renderMenus() {
-  const editor = $('menusEditor');
-  if (!editor) return;
-
-  editor.innerHTML = data.menus.map((menu, i) => `
+  $('menusEditor').innerHTML = data.menus.map((m, i) => `
     <article class="edit-row">
       <label>日本語
-        <input data-k="name_ja" data-i="${i}" value="${esc(menu.name_ja)}">
+        <input data-k="name_ja" data-i="${i}" value="${esc(m.name_ja)}">
       </label>
       <label>英語
-        <input data-k="name_en" data-i="${i}" value="${esc(menu.name_en)}">
-      </label>
-      <label>写真URL
-        <input data-k="image_url" data-i="${i}" value="${esc(menu.image_url)}" placeholder="https://...">
+        <input data-k="name_en" data-i="${i}" value="${esc(m.name_en)}">
       </label>
       <label>表示順
-        <input type="number" data-k="sort" data-i="${i}" value="${esc(menu.sort)}">
+        <input type="number" data-k="sort" data-i="${i}" value="${esc(m.sort)}">
       </label>
       <label class="check">
-        <input type="checkbox" data-k="active" data-i="${i}" ${menu.active === true || String(menu.active) === 'true' ? 'checked' : ''}>
+        <input type="checkbox" data-k="active" data-i="${i}"
+          ${m.active === true || String(m.active) === 'true' ? 'checked' : ''}>
         表示する
       </label>
-      <button type="button" data-remove-menu="${i}" class="danger">削除</button>
+
+      <div class="wide">
+        <label>作品写真</label>
+        <div class="photo-area">
+          <img class="photo-preview"
+            src="${esc(m.image_url || '')}"
+            alt="作品写真"
+            onerror="this.style.display='none'"
+            onload="this.style.display='block'">
+          <div class="photo-actions">
+            <input type="file" accept="image/jpeg,image/png,image/webp,image/gif"
+              data-upload-file="${i}" hidden>
+            <button type="button" data-select-image="${i}">写真を選ぶ・変更</button>
+            <button type="button" class="secondary" data-clear-image="${i}">写真を外す</button>
+            <div class="upload-status" id="uploadStatus${i}"></div>
+          </div>
+        </div>
+        <input type="hidden" data-k="image_url" data-i="${i}"
+          value="${esc(m.image_url || '')}">
+      </div>
+
+      <button type="button" class="danger" data-remove-menu="${i}">作品を削除</button>
     </article>
   `).join('');
 }
 
 function renderColors() {
-  const editor = $('colorsEditor');
-  if (!editor) return;
-
-  editor.innerHTML = data.colors.map((color, i) => `
-    <article class="edit-row color-edit">
+  $('colorsEditor').innerHTML = data.colors.map((c, i) => `
+    <article class="edit-row">
       <label>日本語
-        <input data-color-k="name_ja" data-i="${i}" value="${esc(color.name_ja)}">
+        <input data-color-k="name_ja" data-i="${i}" value="${esc(c.name_ja)}">
       </label>
       <label>英語
-        <input data-color-k="name_en" data-i="${i}" value="${esc(color.name_en)}">
+        <input data-color-k="name_en" data-i="${i}" value="${esc(c.name_en)}">
       </label>
       <label>色コード
-        <input data-color-k="hex" data-i="${i}" value="${esc(color.hex)}" type="color">
+        <input data-color-k="hex" data-i="${i}" type="color" value="${esc(c.hex || '#ff6699')}">
       </label>
       <label>表示順
-        <input data-color-k="sort" data-i="${i}" type="number" value="${esc(color.sort)}">
+        <input data-color-k="sort" data-i="${i}" type="number" value="${esc(c.sort)}">
       </label>
       <label class="check">
-        <input type="checkbox" data-color-k="active" data-i="${i}" ${color.active === true || String(color.active) === 'true' ? 'checked' : ''}>
+        <input type="checkbox" data-color-k="active" data-i="${i}"
+          ${c.active === true || String(c.active) === 'true' ? 'checked' : ''}>
         表示する
       </label>
-      <button type="button" data-remove-color="${i}" class="danger">削除</button>
+      <button type="button" class="danger" data-remove-color="${i}">削除</button>
     </article>
   `).join('');
 }
 
 function renderStats() {
   const logs = data.logs || [];
+  const counts = {};
 
-  if ($('statsSummary')) {
-    const counts = {};
+  logs.forEach(x => {
+    const name = x.menu_ja || '不明';
+    counts[name] = (counts[name] || 0) + 1;
+  });
 
-    logs.forEach(item => {
-      const name = item.menu_ja || '不明';
-      counts[name] = (counts[name] || 0) + 1;
-    });
+  $('statsSummary').textContent =
+    `選択記録：${logs.length}件 ／ ` +
+    Object.entries(counts)
+      .sort((a, b) => b[1] - a[1])
+      .map(x => x[0] + ' ' + x[1] + '件').join('、');
 
-    $('statsSummary').textContent =
-      `選択記録：${logs.length}件 ／ ` +
-      Object.entries(counts)
-        .sort((a, b) => b[1] - a[1])
-        .map(item => item[0] + ' ' + item[1] + '件')
-        .join('、');
+  $('logsTable').innerHTML =
+    '<tr><th>日時</th><th>作品</th><th>色</th><th>端末</th></tr>' +
+    logs.slice(-200).reverse().map(x => `
+      <tr>
+        <td>${esc(x.timestamp)}</td>
+        <td>${esc(x.menu_ja)}</td>
+        <td>${esc(x.color_ja)}</td>
+        <td>${esc(x.device_id)}</td>
+      </tr>
+    `).join('');
+}
+
+function readFileAsBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+
+    reader.onload = () => {
+      const result = String(reader.result);
+      resolve(result.split(',')[1]);
+    };
+
+    reader.onerror = () => reject(new Error('写真を読み込めません'));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function uploadImage(index, file) {
+  const status = $('uploadStatus' + index);
+
+  if (!file) return;
+
+  const allowed = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+
+  if (!allowed.includes(file.type)) {
+    status.textContent = 'JPEG、PNG、WEBP、GIFを選択してください';
+    return;
   }
 
-  if ($('logsTable')) {
-    $('logsTable').innerHTML =
-      '<tr><th>日時</th><th>作品</th><th>色</th><th>端末</th></tr>' +
-      logs.slice(-200).reverse().map(item => `
-        <tr>
-          <td>${esc(item.timestamp)}</td>
-          <td>${esc(item.menu_ja)}</td>
-          <td>${esc(item.color_ja)}</td>
-          <td>${esc(item.device_id)}</td>
-        </tr>
-      `).join('');
+  if (file.size > 3 * 1024 * 1024) {
+    status.textContent = '写真は3MB以下にしてください';
+    return;
+  }
+
+  status.textContent = '写真をアップロード中...';
+
+  try {
+    const base64 = await readFileAsBase64(file);
+
+    const result = await post({
+      action: 'uploadImage',
+      token,
+      fileName: file.name,
+      mimeType: file.type,
+      base64
+    });
+
+    if (!result.ok) {
+      throw new Error(result.error || 'アップロードに失敗しました');
+    }
+
+    data.menus[index].image_url = result.imageUrl;
+
+    renderMenus();
+
+    const newStatus = $('uploadStatus' + index);
+    if (newStatus) {
+      newStatus.textContent = '写真を登録しました。最後に「変更を保存」を押してください。';
+    }
+
+  } catch (error) {
+    status.textContent = '失敗：' + error.message;
   }
 }
 
-function bindEvents() {
-  if ($('login')) {
-    $('login').addEventListener('click', login);
-  }
+async function saveAll() {
+  const status = $('saveStatus');
+  status.textContent = '保存中...';
 
-  if ($('password')) {
-    $('password').addEventListener('keydown', event => {
-      if (event.key === 'Enter') login();
-    });
-  }
-
-  document.addEventListener('input', event => {
-    const target = event.target;
-    const i = Number(target.dataset.i);
-
-    if (target.dataset.k && data.menus[i]) {
-      data.menus[i][target.dataset.k] = target.value;
-    }
-
-    if (target.dataset.colorK && data.colors[i]) {
-      data.colors[i][target.dataset.colorK] = target.value;
-    }
-  });
-
-  document.addEventListener('change', event => {
-    const target = event.target;
-    const i = Number(target.dataset.i);
-
-    if (target.dataset.k === 'active' && data.menus[i]) {
-      data.menus[i].active = target.checked;
-    }
-
-    if (target.dataset.colorK === 'active' && data.colors[i]) {
-      data.colors[i].active = target.checked;
-    }
-  });
-
-  document.addEventListener('click', event => {
-    const target = event.target;
-
-    if (target.dataset.removeMenu !== undefined) {
-      data.menus.splice(Number(target.dataset.removeMenu), 1);
-      renderMenus();
-    }
-
-    if (target.dataset.removeColor !== undefined) {
-      data.colors.splice(Number(target.dataset.removeColor), 1);
-      renderColors();
-    }
-  });
-
-  if ($('addMenu')) {
-    $('addMenu').addEventListener('click', () => {
-      data.menus.push({
-        id: 'menu_' + Date.now(),
-        name_ja: '新しいメニュー',
-        name_en: 'New menu',
-        description_ja: '',
-        description_en: '',
-        image_url: '',
-        sort: data.menus.length + 1,
-        active: true
-      });
-      renderMenus();
-    });
-  }
-
-  if ($('addColor')) {
-    $('addColor').addEventListener('click', () => {
-      data.colors.push({
-        id: 'color_' + Date.now(),
-        name_ja: '新しい色',
-        name_en: 'New color',
-        hex: '#ff6699',
-        sort: data.colors.length + 1,
-        active: true
-      });
-      renderColors();
-    });
-  }
-
-  if ($('save')) {
-    $('save').addEventListener('click', async () => {
-      const status = $('saveStatus');
-
-      try {
-        status.textContent = '保存中...';
-
-        const result = await post({
-          action: 'adminSave',
-          token,
-          data: {
-            menus: data.menus,
-            colors: data.colors
-          }
-        });
-
-        if (!result || !result.ok) {
-          throw new Error(result?.error || '保存できませんでした。');
-        }
-
-        status.textContent = '保存しました。';
-        await refresh();
-
-      } catch (error) {
-        status.textContent = '保存失敗：' + error.message;
+  try {
+    const result = await post({
+      action: 'adminSave',
+      token,
+      data: {
+        menus: data.menus,
+        colors: data.colors
       }
     });
+
+    if (!result.ok) throw new Error(result.error || '保存に失敗しました');
+
+    status.textContent = '保存しました！';
+
+    await refresh();
+
+  } catch (error) {
+    status.textContent = '保存失敗：' + error.message;
   }
+}
+
+function saveColorsOnly() {
+  saveAll().then(() => {
+    $('colorSaveStatus').textContent = $('saveStatus').textContent;
+  });
+}
+
+function downloadCSV() {
+  const rows = [
+    ['日時', '作品', '色', '端末'],
+    ...(data.logs || []).map(x => [
+      x.timestamp, x.menu_ja, x.color_ja, x.device_id
+    ])
+  ];
+
+  const csv = '\uFEFF' + rows.map(row =>
+    row.map(value =>
+      '"' + String(value ?? '').replace(/"/g, '""') + '"'
+    ).join(',')
+  ).join('\n');
+
+  const url = URL.createObjectURL(
+    new Blob([csv], { type: 'text/csv;charset=utf-8' })
+  );
+
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'SHULab_選択履歴.csv';
+  a.click();
+
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function bindEvents() {
+  $('login').addEventListener('click', login);
+
+  $('password').addEventListener('keydown', e => {
+    if (e.key === 'Enter') login();
+  });
+
+  document.addEventListener('input', e => {
+    const i = Number(e.target.dataset.i);
+
+    if (e.target.dataset.k && data.menus[i]) {
+      data.menus[i][e.target.dataset.k] = e.target.value;
+    }
+
+    if (e.target.dataset.colorK && data.colors[i]) {
+      data.colors[i][e.target.dataset.colorK] = e.target.value;
+    }
+  });
+
+  document.addEventListener('change', e => {
+    const t = e.target;
+    const i = Number(t.dataset.i);
+
+    if (t.dataset.k === 'active' && data.menus[i]) {
+      data.menus[i].active = t.checked;
+    }
+
+    if (t.dataset.colorK === 'active' && data.colors[i]) {
+      data.colors[i].active = t.checked;
+    }
+
+    if (t.dataset.uploadFile !== undefined) {
+      uploadImage(Number(t.dataset.uploadFile), t.files[0]);
+      t.value = '';
+    }
+  });
+
+  document.addEventListener('click', e => {
+    const t = e.target;
+
+    if (t.dataset.selectImage !== undefined) {
+      const i = Number(t.dataset.selectImage);
+      document.querySelector(`[data-upload-file="${i}"]`).click();
+    }
+
+    if (t.dataset.clearImage !== undefined) {
+      const i = Number(t.dataset.clearImage);
+      data.menus[i].image_url = '';
+      renderMenus();
+    }
+
+    if (t.dataset.removeMenu !== undefined) {
+      data.menus.splice(Number(t.dataset.removeMenu), 1);
+      renderMenus();
+    }
+
+    if (t.dataset.removeColor !== undefined) {
+      data.colors.splice(Number(t.dataset.removeColor), 1);
+      renderColors();
+    }
+  });
+
+  $('addMenu').addEventListener('click', () => {
+    data.menus.push({
+      id: 'menu_' + Date.now(),
+      name_ja: '新しいメニュー',
+      name_en: 'New menu',
+      description_ja: '',
+      description_en: '',
+      image_url: '',
+      sort: data.menus.length + 1,
+      active: true
+    });
+    renderMenus();
+  });
+
+  $('addColor').addEventListener('click', () => {
+    data.colors.push({
+      id: 'color_' + Date.now(),
+      name_ja: '新しい色',
+      name_en: 'New color',
+      hex: '#ff6699',
+      sort: data.colors.length + 1,
+      active: true
+    });
+    renderColors();
+  });
+
+  $('save').addEventListener('click', saveAll);
+  $('saveColors').addEventListener('click', saveColorsOnly);
 
   document.querySelectorAll('.tabs button').forEach(button => {
     button.addEventListener('click', () => {
-      document.querySelectorAll('.tabs button').forEach(item => {
-        item.classList.remove('active');
-      });
-
+      document.querySelectorAll('.tabs button').forEach(b => b.classList.remove('active'));
       button.classList.add('active');
 
       ['menus', 'colors', 'stats'].forEach(key => {
-        const tab = $(key + 'Tab');
-        if (tab) tab.hidden = key !== button.dataset.tab;
+        $(key + 'Tab').hidden = key !== button.dataset.tab;
       });
     });
   });
 
-  if ($('refreshStats')) {
-    $('refreshStats').addEventListener('click', async () => {
-      try {
-        await refresh();
-      } catch (error) {
-        alert(error.message);
-      }
-    });
-  }
+  $('refreshStats').addEventListener('click', async () => {
+    try {
+      await refresh();
+    } catch (error) {
+      alert(error.message);
+    }
+  });
 
-  if ($('csv')) {
-    $('csv').addEventListener('click', () => {
-      const rows = [
-        ['日時', '作品', '色', '端末'],
-        ...(data.logs || []).map(item => [
-          item.timestamp,
-          item.menu_ja,
-          item.color_ja,
-          item.device_id
-        ])
-      ];
+  $('csv').addEventListener('click', downloadCSV);
 
-      const csv = '\uFEFF' + rows.map(row =>
-        row.map(value =>
-          '"' + String(value ?? '').replace(/"/g, '""') + '"'
-        ).join(',')
-      ).join('\n');
-
-      const url = URL.createObjectURL(
-        new Blob([csv], { type: 'text/csv;charset=utf-8' })
-      );
-
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = 'SHULab_選択履歴.csv';
-      link.click();
-
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-    });
-  }
-
-  if ($('logout')) {
-    $('logout').addEventListener('click', () => {
-      token = '';
-      location.reload();
-    });
-  }
+  $('logout').addEventListener('click', () => {
+    token = '';
+    location.reload();
+  });
 }
 
 document.addEventListener('DOMContentLoaded', () => {
   bindEvents();
-
-  if ($('dashboard')) $('dashboard').hidden = true;
-  if ($('loginPanel')) $('loginPanel').hidden = false;
-
-  console.log('SHULab管理画面 JavaScript 読み込み完了');
+  $('dashboard').hidden = true;
+  $('loginPanel').hidden = false;
+  console.log('SHULab管理画面 起動');
 });

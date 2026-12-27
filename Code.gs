@@ -1,177 +1,20 @@
-/**
- * SHULab Balloon Menu - Google Apps Script backend
- * Setup: create a spreadsheet, paste its ID into SPREADSHEET_ID,
- * set ADMIN_PASSWORD, then deploy as Web app (execute as Me).
- */
-const SPREADSHEET_ID = 'PASTE_SPREADSHEET_ID_HERE';
-const ADMIN_PASSWORD = 'CHANGE_THIS_TO_A_LONG_RANDOM_PASSWORD';
-const SHEETS = {
-  menu: 'メニュー管理', colors: '色管理', logs: '選択履歴', settings: '設定'
-};
-
-function doGet(e) {
-  const p = (e && e.parameter) || {};
-  const action = p.action || 'health';
-  let result;
-  try {
-    if (action === 'health') result = {ok:true, app:'SHULab Balloon Menu', version:1};
-    else if (action === 'config') result = getPublicConfig_();
-    else if (action === 'adminLogin') {
-      if (constantTimeEqual_(String(p.password || ''), ADMIN_PASSWORD)) {
-        const token = Utilities.getUuid() + Utilities.getUuid();
-        CacheService.getScriptCache().put('admin:'+token, '1', 21600);
-        result = {ok:true, token:token};
-      } else result = {ok:false, error:'パスワードが違います'};
-    } else if (action === 'adminData') {
-      if (!isAdmin_(p.token)) throw new Error('認証が必要です');
-      result = getAdminData_();
-    } else if (action === 'export') {
-      if (!isAdmin_(p.token)) throw new Error('認証が必要です');
-      result = {ok:true, logs: readObjects_(sheet_(SHEETS.logs))};
-    } else {
-      throw new Error('不明な操作です');
-    }
-  } catch (err) {
-    result = {ok:false, error:String(err.message || err)};
-  }
-  return output_(result, p.callback);
-}
-
-function doPost(e) {
-  let result;
-  try {
-    const body = JSON.parse((e.postData && e.postData.contents) || '{}');
-    const action = body.action;
-    if (action === 'recordSelection') {
-      result = recordSelection_(body);
-    } else if (action === 'adminSave') {
-      if (!isAdmin_(body.token)) throw new Error('認証が必要です');
-      result = saveAdminData_(body.data || {});
-    } else if (action === 'adminDeleteLog') {
-      if (!isAdmin_(body.token)) throw new Error('認証が必要です');
-      result = clearLogs_();
-    } else {
-      throw new Error('不明な操作です');
-    }
-  } catch (err) {
-    result = {ok:false, error:String(err.message || err)};
-  }
-  return ContentService.createTextOutput(JSON.stringify(result))
-    .setMimeType(ContentService.MimeType.JSON);
-}
-
-function setupSheets() {
-  const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
-  ensureSheet_(ss, SHEETS.menu, ['id','name_ja','name_en','description_ja','description_en','image_url','sort','active']);
-  ensureSheet_(ss, SHEETS.colors, ['id','name_ja','name_en','hex','sort','active']);
-  ensureSheet_(ss, SHEETS.logs, ['selection_id','timestamp','menu_id','menu_ja','menu_en','color_id','color_ja','color_en','device_id','staff_id']);
-  ensureSheet_(ss, SHEETS.settings, ['key','value']);
-  const menu = ss.getSheetByName(SHEETS.menu);
-  if (menu.getLastRow() < 2) {
-    const rows = [
-      ['dog','犬','Dog','','','',1,true],
-      ['poodle','プードル','Poodle','','','',2,true],
-      ['lion','ライオン','Lion','','','',3,true],
-      ['bear','クマ','Bear','','','',4,true],
-      ['rabbit','うさぎ','Rabbit','','','',5,true],
-      ['flower','お花','Flower','','','',6,true],
-      ['sword','剣','Sword','','','',7,true],
-      ['heart','ハート','Heart','','','',8,true],
-      ['crown','王冠','Crown','','','',9,true],
-      ['star','星','Star','','','',10,true]
-    ];
-    menu.getRange(2,1,rows.length,rows[0].length).setValues(rows);
-  }
-  const colors = ss.getSheetByName(SHEETS.colors);
-  if (colors.getLastRow() < 2) {
-    const rows = [
-      ['red','赤','Red','#E53935',1,true],['blue','青','Blue','#2585DC',2,true],
-      ['yellow','黄色','Yellow','#F5CE32',3,true],['green','緑','Green','#36A852',4,true],
-      ['pink','ピンク','Pink','#ED86B9',5,true],['purple','紫','Purple','#8855C7',6,true],
-      ['white','白','White','#FFFFFF',7,true],['orange','オレンジ','Orange','#F28C28',8,true]
-    ];
-    colors.getRange(2,1,rows.length,rows[0].length).setValues(rows);
-  }
-  return '初期設定完了';
-}
-
-function getPublicConfig_() {
-  return {
-    ok:true, version:1, updatedAt:new Date().toISOString(),
-    menus: readObjects_(sheet_(SHEETS.menu)).filter(x => truthy_(x.active)).sort((a,b)=>Number(a.sort)-Number(b.sort)),
-    colors: readObjects_(sheet_(SHEETS.colors)).filter(x => truthy_(x.active)).sort((a,b)=>Number(a.sort)-Number(b.sort))
-  };
-}
-
-function getAdminData_() {
-  return {ok:true, menus:readObjects_(sheet_(SHEETS.menu)), colors:readObjects_(sheet_(SHEETS.colors)), logs:readObjects_(sheet_(SHEETS.logs))};
-}
-
-function recordSelection_(b) {
-  if (!b.selection_id || !b.menu_id || !b.color_id) throw new Error('選択データが不足しています');
-  const lock = LockService.getScriptLock();
-  lock.waitLock(10000);
-  try {
-    const sh = sheet_(SHEETS.logs);
-    const ids = sh.getLastRow() > 1 ? sh.getRange(2,1,sh.getLastRow()-1,1).getValues().flat() : [];
-    if (ids.indexOf(b.selection_id) !== -1) return {ok:true, duplicate:true};
-    sh.appendRow([b.selection_id,b.timestamp || new Date().toISOString(),b.menu_id,b.menu_ja || '',b.menu_en || '',b.color_id,b.color_ja || '',b.color_en || '',b.device_id || '',b.staff_id || '']);
-    return {ok:true};
-  } finally { lock.releaseLock(); }
-}
-
-function saveAdminData_(data) {
-  writeObjects_(sheet_(SHEETS.menu), ['id','name_ja','name_en','description_ja','description_en','image_url','sort','active'], data.menus || []);
-  writeObjects_(sheet_(SHEETS.colors), ['id','name_ja','name_en','hex','sort','active'], data.colors || []);
-  return {ok:true, message:'保存しました'};
-}
-
-function clearLogs_() {
-  const sh = sheet_(SHEETS.logs);
-  if (sh.getLastRow() > 1) sh.getRange(2,1,sh.getLastRow()-1,sh.getLastColumn()).clearContent();
-  return {ok:true};
-}
-
-function sheet_(name) {
-  const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
-  const sh = ss.getSheetByName(name);
-  if (!sh) throw new Error('シートがありません。先に setupSheets を実行してください: '+name);
-  return sh;
-}
-function ensureSheet_(ss,name,headers) {
-  let sh=ss.getSheetByName(name); if(!sh) sh=ss.insertSheet(name);
-  if(sh.getLastRow()===0) sh.appendRow(headers);
-  else sh.getRange(1,1,1,headers.length).setValues([headers]);
-}
-function readObjects_(sh) {
-  const values=sh.getDataRange().getValues(); if(values.length<2) return [];
-  const headers=values.shift();
-  return values.filter(r=>r.some(v=>v!=='' && v!==null)).map(r=>{
-    const o={}; headers.forEach((h,i)=>o[h]=r[i]); return o;
-  });
-}
-function writeObjects_(sh,headers,rows) {
-  sh.clearContents(); sh.getRange(1,1,1,headers.length).setValues([headers]);
-  if(rows.length) {
-    const values=rows.map(o=>headers.map(h=>o[h]===undefined?'':o[h]));
-    sh.getRange(2,1,values.length,headers.length).setValues(values);
-  }
-}
-function truthy_(v) { return v===true || String(v).toLowerCase()==='true' || String(v)==='1'; }
-function output_(obj,callback) {
-  const json=JSON.stringify(obj);
-  if(callback && /^[A-Za-z_$][\w.$]*$/.test(callback)) {
-    return ContentService.createTextOutput(callback+'('+json+');').setMimeType(ContentService.MimeType.JAVASCRIPT);
-  }
-  return ContentService.createTextOutput(json).setMimeType(ContentService.MimeType.JSON);
-}
-function isAdmin_(token) {
-  const cache=CacheService.getScriptCache();
-  return !!token && cache.get('admin:'+token)==='1';
-}
-function constantTimeEqual_(a,b) {
-  if(!b || b==='CHANGE_THIS_TO_A_LONG_RANDOM_PASSWORD') return false;
-  if(a.length!==b.length) return false;
-  let diff=0; for(let i=0;i<a.length;i++) diff |= a.charCodeAt(i)^b.charCodeAt(i);
-  return diff===0;
-}
+const API_URL='1O-__fQOBWqx7yyuToZzaMWvdQw4Kxw4PAhrQhsYCiYg';
+const $=id=>document.getElementById(id);let token='',data={menus:[],colors:[],logs:[]};
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+async function get(action,params={}){return new Promise((resolve,reject)=>{const cb='cb_'+Math.random().toString(36).slice(2),s=document.createElement('script'),timer=setTimeout(()=>{clean();reject(Error('timeout'))},12000);function clean(){clearTimeout(timer);delete window[cb];s.remove()}window[cb]=d=>{clean();resolve(d)};s.onerror=()=>{clean();reject(Error('通信エラー'))};s.src=API_URL+'?'+new URLSearchParams({action,callback:cb,...params});document.body.append(s)})}
+async function post(body){const r=await fetch(API_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(body)});return r.json()}
+$('login').onclick=async()=>{try{const r=await get('adminLogin',{password:$('password').value});if(!r.ok)throw Error(r.error||'ログインできません');token=r.token;$('loginPanel').hidden=true;$('dashboard').hidden=false;await refresh()}catch(e){$('loginError').textContent=e.message}};
+async function refresh(){const r=await get('adminData',{token});if(!r.ok)throw Error(r.error);data=r;renderMenus();renderColors();renderStats()}
+function renderMenus(){$('menusEditor').innerHTML=data.menus.map((m,i)=>`<article class="edit-row"><label>日本語<input data-k="name_ja" data-i="${i}" value="${esc(m.name_ja)}"></label><label>英語<input data-k="name_en" data-i="${i}" value="${esc(m.name_en)}"></label><label>写真URL<input data-k="image_url" data-i="${i}" value="${esc(m.image_url)}" placeholder="https://..."></label><label>表示順<input type="number" data-k="sort" data-i="${i}" value="${esc(m.sort)}"></label><label class="check"><input type="checkbox" data-k="active" data-i="${i}" ${m.active===true||String(m.active)==='true'?'checked':''}>表示する</label><button data-remove-menu="${i}" class="danger">削除</button></article>`).join('');}
+function renderColors(){$('colorsEditor').innerHTML=data.colors.map((c,i)=>`<article class="edit-row color-edit"><label>日本語<input data-color-k="name_ja" data-i="${i}" value="${esc(c.name_ja)}"></label><label>英語<input data-color-k="name_en" data-i="${i}" value="${esc(c.name_en)}"></label><label>色コード<input data-color-k="hex" data-i="${i}" value="${esc(c.hex)}" type="color"></label><label>表示順<input data-color-k="sort" data-i="${i}" type="number" value="${esc(c.sort)}"></label><label class="check"><input type="checkbox" data-color-k="active" data-i="${i}" ${c.active===true||String(c.active)==='true'?'checked':''}>表示する</label><button data-remove-color="${i}" class="danger">削除</button></article>`).join('');}
+function renderStats(){const logs=data.logs||[];$('statsSummary').textContent=`選択記録：${logs.length}件`;const counts={};logs.forEach(x=>counts[x.menu_ja]=(counts[x.menu_ja]||0)+1);$('statsSummary').textContent+=' ／ '+Object.entries(counts).sort((a,b)=>b[1]-a[1]).map(x=>x[0]+' '+x[1]+'件').join('、');$('logsTable').innerHTML='<tr><th>日時</th><th>作品</th><th>色</th><th>端末</th></tr>'+logs.slice(-200).reverse().map(x=>`<tr><td>${esc(x.timestamp)}</td><td>${esc(x.menu_ja)}</td><td>${esc(x.color_ja)}</td><td>${esc(x.device_id)}</td></tr>`).join('')}
+document.addEventListener('input',e=>{const i=Number(e.target.dataset.i);if(e.target.dataset.k)data.menus[i][e.target.dataset.k]=e.target.value;if(e.target.dataset.colorK)data.colors[i][e.target.dataset.colorK]=e.target.value});
+document.addEventListener('change',e=>{const i=Number(e.target.dataset.i);if(e.target.dataset.k==='active')data.menus[i].active=e.target.checked;if(e.target.dataset.colorK==='active')data.colors[i].active=e.target.checked});
+document.addEventListener('click',e=>{if(e.target.dataset.removeMenu!==undefined){data.menus.splice(Number(e.target.dataset.removeMenu),1);renderMenus()}if(e.target.dataset.removeColor!==undefined){data.colors.splice(Number(e.target.dataset.removeColor),1);renderColors()}});
+$('addMenu').onclick=()=>{data.menus.push({id:'menu_'+Date.now(),name_ja:'新しいメニュー',name_en:'New menu',description_ja:'',description_en:'',image_url:'',sort:data.menus.length+1,active:true});renderMenus()};
+$('addColor').onclick=()=>{data.colors.push({id:'color_'+Date.now(),name_ja:'新しい色',name_en:'New color',hex:'#ff6699',sort:data.colors.length+1,active:true});renderColors()};
+$('save').onclick=async()=>{try{const r=await post({action:'adminSave',token,data:{menus:data.menus,colors:data.colors}});if(!r.ok)throw Error(r.error);$('saveStatus').textContent='保存しました。タブレットは次回同期時に更新されます。';await refresh()}catch(e){$('saveStatus').textContent='保存失敗：'+e.message}};
+document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{document.querySelectorAll('.tabs button').forEach(x=>x.classList.remove('active'));b.classList.add('active');['menus','colors','stats'].forEach(k=>$(k+'Tab').hidden=k!==b.dataset.tab)});
+$('refreshStats').onclick=refresh;
+$('csv').onclick=()=>{const rows=[['日時','作品','色','端末'],...(data.logs||[]).map(x=>[x.timestamp,x.menu_ja,x.color_ja,x.device_id])];const csv='\uFEFF'+rows.map(r=>r.map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(',')).join('\n');const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download='SHULab_選択履歴.csv';a.click();URL.revokeObjectURL(a.href)};
+$('logout').onclick=()=>{token='';location.reload()};

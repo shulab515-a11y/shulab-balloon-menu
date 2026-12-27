@@ -1,4 +1,4 @@
-const API_URL = '1O-__fQOBWqx7yyuToZzaMWvdQw4Kxw4PAhrQhsYCiYg';
+const API_URL = 'https://script.google.com/macros/s/AKfycbxN_R6qZciLizddQiP3qv5LU4n1bPoAzwrc-uXQXZ0c0XTnnnNQs_wEfCVoGaFGvWe40Q/exec';
 const DEVICE_ID_KEY='shulab_device_id', CONFIG_KEY='shulab_config', QUEUE_KEY='shulab_queue';
 let config={menus:[],colors:[]}, selectedMenu=null, lang='ja';
 const $=id=>document.getElementById(id);

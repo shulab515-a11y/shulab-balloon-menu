@@ -1,4 +1,4 @@
-const API_URL = 'PASTE_GAS_WEB_APP_URL_HERE';
+const API_URL = '1O-__fQOBWqx7yyuToZzaMWvdQw4Kxw4PAhrQhsYCiYg';
 const DEVICE_ID_KEY='shulab_device_id', CONFIG_KEY='shulab_config', QUEUE_KEY='shulab_queue';
 let config={menus:[],colors:[]}, selectedMenu=null, lang='ja';
 const $=id=>document.getElementById(id);

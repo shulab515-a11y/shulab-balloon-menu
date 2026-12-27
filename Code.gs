@@ -1,4 +1,4 @@
-const API_URL='1O-__fQOBWqx7yyuToZzaMWvdQw4Kxw4PAhrQhsYCiYg';
+const API_URL='https://script.google.com/macros/s/AKfycbxN_R6qZciLizddQiP3qv5LU4n1bPoAzwrc-uXQXZ0c0XTnnnNQs_wEfCVoGaFGvWe40Q/exec';
 const $=id=>document.getElementById(id);let token='',data={menus:[],colors:[],logs:[]};
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 async function get(action,params={}){return new Promise((resolve,reject)=>{const cb='cb_'+Math.random().toString(36).slice(2),s=document.createElement('script'),timer=setTimeout(()=>{clean();reject(Error('timeout'))},12000);function clean(){clearTimeout(timer);delete window[cb];s.remove()}window[cb]=d=>{clean();resolve(d)};s.onerror=()=>{clean();reject(Error('通信エラー'))};s.src=API_URL+'?'+new URLSearchParams({action,callback:cb,...params});document.body.append(s)})}

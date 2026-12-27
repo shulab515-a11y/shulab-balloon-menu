@@ -1,0 +1,10 @@
+{
+  "name": "SHULab Balloon Menu",
+  "short_name": "Balloon Menu",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#f4f6f4",
+  "theme_color": "#123b2d",
+  "orientation": "landscape",
+  "icons": []
+}

@@ -98,7 +98,10 @@ async function refresh() {
   if (!result.ok) throw new Error(result.error || 'データ取得に失敗しました');
 
   data = {
-    menus: result.menus || [],
+    menus: (result.menus || []).map(m => ({
+      ...m,
+      color_count: Number(m.color_count) === 2 ? 2 : 1
+    })),
     colors: result.colors || [],
     logs: result.logs || []
   };
@@ -114,12 +117,22 @@ function renderMenus() {
       <label>日本語
         <input data-k="name_ja" data-i="${i}" value="${esc(m.name_ja)}">
       </label>
+
       <label>英語
         <input data-k="name_en" data-i="${i}" value="${esc(m.name_en)}">
       </label>
+
       <label>表示順
         <input type="number" data-k="sort" data-i="${i}" value="${esc(m.sort)}">
       </label>
+
+      <label>使用する色の数
+        <select data-k="color_count" data-i="${i}">
+          <option value="1" ${m.color_count === 1 ? 'selected' : ''}>1色</option>
+          <option value="2" ${m.color_count === 2 ? 'selected' : ''}>2色</option>
+        </select>
+      </label>
+
       <label class="check">
         <input type="checkbox" data-k="active" data-i="${i}"
           ${m.active === true || String(m.active) === 'true' ? 'checked' : ''}>
@@ -134,6 +147,7 @@ function renderMenus() {
             alt="作品写真"
             onerror="this.style.display='none'"
             onload="this.style.display='block'">
+
           <div class="photo-actions">
             <input type="file" accept="image/jpeg,image/png,image/webp,image/gif"
               data-upload-file="${i}" hidden>
@@ -142,6 +156,7 @@ function renderMenus() {
             <div class="upload-status" id="uploadStatus${i}"></div>
           </div>
         </div>
+
         <input type="hidden" data-k="image_url" data-i="${i}"
           value="${esc(m.image_url || '')}">
       </div>
@@ -157,20 +172,25 @@ function renderColors() {
       <label>日本語
         <input data-color-k="name_ja" data-i="${i}" value="${esc(c.name_ja)}">
       </label>
+
       <label>英語
         <input data-color-k="name_en" data-i="${i}" value="${esc(c.name_en)}">
       </label>
+
       <label>色コード
         <input data-color-k="hex" data-i="${i}" type="color" value="${esc(c.hex || '#ff6699')}">
       </label>
+
       <label>表示順
         <input data-color-k="sort" data-i="${i}" type="number" value="${esc(c.sort)}">
       </label>
+
       <label class="check">
         <input type="checkbox" data-color-k="active" data-i="${i}"
           ${c.active === true || String(c.active) === 'true' ? 'checked' : ''}>
         表示する
       </label>
+
       <button type="button" class="danger" data-remove-color="${i}">削除</button>
     </article>
   `).join('');
@@ -192,12 +212,13 @@ function renderStats() {
       .map(x => x[0] + ' ' + x[1] + '件').join('、');
 
   $('logsTable').innerHTML =
-    '<tr><th>日時</th><th>作品</th><th>色</th><th>端末</th></tr>' +
+    '<tr><th>日時</th><th>作品</th><th>1色目</th><th>2色目</th><th>端末</th></tr>' +
     logs.slice(-200).reverse().map(x => `
       <tr>
         <td>${esc(x.timestamp)}</td>
         <td>${esc(x.menu_ja)}</td>
         <td>${esc(x.color_ja)}</td>
+        <td>${esc(x.color2_ja || '')}</td>
         <td>${esc(x.device_id)}</td>
       </tr>
     `).join('');
@@ -298,9 +319,13 @@ function saveColorsOnly() {
 
 function downloadCSV() {
   const rows = [
-    ['日時', '作品', '色', '端末'],
+    ['日時', '作品', '1色目', '2色目', '端末'],
     ...(data.logs || []).map(x => [
-      x.timestamp, x.menu_ja, x.color_ja, x.device_id
+      x.timestamp,
+      x.menu_ja,
+      x.color_ja,
+      x.color2_ja || '',
+      x.device_id
     ])
   ];
 
@@ -349,6 +374,10 @@ function bindEvents() {
       data.menus[i].active = t.checked;
     }
 
+    if (t.dataset.k === 'color_count' && data.menus[i]) {
+      data.menus[i].color_count = Number(t.value) === 2 ? 2 : 1;
+    }
+
     if (t.dataset.colorK === 'active' && data.colors[i]) {
       data.colors[i].active = t.checked;
     }
@@ -393,8 +422,10 @@ function bindEvents() {
       description_en: '',
       image_url: '',
       sort: data.menus.length + 1,
+      color_count: 1,
       active: true
     });
+
     renderMenus();
   });
 
@@ -407,6 +438,7 @@ function bindEvents() {
       sort: data.colors.length + 1,
       active: true
     });
+
     renderColors();
   });
 
